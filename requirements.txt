@@ -1,6 +1,4 @@
 flask
 flask-socketio
-speechrecognition
-pyaudio
 anthropic
 python-dotenv

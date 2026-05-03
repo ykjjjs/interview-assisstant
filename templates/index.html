@@ -353,6 +353,31 @@
   .empty-state h3 { font-size: 15px; font-weight: 600; }
   .empty-state p { font-size: 13px; line-height: 1.6; max-width: 240px; }
 
+  /* Volume meter */
+  .vol-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .vol-track {
+    width: 80px;
+    height: 6px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .vol-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--green);
+    border-radius: 3px;
+    transition: width .05s;
+  }
+  .vol-fill.loud { background: var(--yellow); }
+  .vol-fill.very-loud { background: var(--red); }
+
   /* Scrollbar */
   ::-webkit-scrollbar { width: 6px; }
   ::-webkit-scrollbar-track { background: transparent; }
@@ -386,10 +411,6 @@
       <option value="ko">🇰🇷 한국어</option>
       <option value="en">🇺🇸 영어</option>
     </select>
-    <select id="ctx-device" title="오디오 입력 디바이스" style="min-width:180px;">
-      <option value="">🎤 기본 마이크</option>
-    </select>
-    <button class="btn-clear" style="padding:7px 10px;font-size:12px;" onclick="loadDevices()" title="디바이스 목록 새로고침">↺</button>
   </div>
 
   <div class="header-actions">
@@ -404,6 +425,11 @@
 <div id="status-bar">
   <div id="status-dot"></div>
   <span id="status-text">서버 연결 중...</span>
+  <div class="vol-bar" id="vol-bar" style="display:none; margin-left:12px;">
+    <span>볼륨</span>
+    <div class="vol-track"><div class="vol-fill" id="vol-fill"></div></div>
+    <span id="vol-num">0</span>
+  </div>
 </div>
 
 <!-- ── Main ── -->
@@ -459,7 +485,6 @@
 
   socket.on('connect', () => {
     setStatus('ready', '✅ 서버 연결됨. 청취 시작 버튼을 눌러주세요.');
-    loadDevices();
   });
   socket.on('disconnect', () => setStatus('error', '⚠ 서버 연결 끊김'));
 
@@ -471,6 +496,7 @@
     } else if (type === 'stopped') {
       isListening = false;
       updateBtn();
+      document.getElementById('vol-bar').style.display = 'none';
     }
   });
 
@@ -493,6 +519,7 @@
     responseCount++;
     updateBadge('response-badge', responseCount);
   });
+
 
   socket.on('session_cleared', () => {
     document.getElementById('transcript-scroll').innerHTML =
@@ -612,35 +639,84 @@
     return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
-  // ── Control functions ──────────────────────────────────
+  // ── Web Speech API ─────────────────────────────────────
 
-  async function loadDevices() {
-    try {
-      const res = await fetch('/api/devices');
-      const devices = await res.json();
-      const sel = document.getElementById('ctx-device');
-      sel.innerHTML = '<option value="">🎤 기본 마이크</option>';
-      devices.forEach(d => {
-        const opt = document.createElement('option');
-        opt.value = d.index;
-        opt.textContent = (d.is_voicemeeter ? '🎛 ' : '🎙 ') + d.name;
-        if (d.is_voicemeeter) opt.style.color = '#3ecf8e';
-        sel.appendChild(opt);
-      });
-    } catch(e) { console.warn('디바이스 로드 실패', e); }
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null;
+  let silenceTimer = null;
+  const SILENCE_MS = 2500;
+
+  function startSpeechRecognition() {
+    if (!SpeechRecognition) {
+      alert('Web Speech API를 지원하지 않습니다. Chrome 브라우저를 사용해주세요.');
+      return;
+    }
+    const lang = document.getElementById('ctx-lang').value;
+    recognition = new SpeechRecognition();
+    recognition.lang = lang === 'en' ? 'en-US' : 'ko-KR';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    recognition.onresult = (event) => {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) {
+          const text = result[0].transcript.trim();
+          if (!text) continue;
+          clearTimeout(silenceTimer);
+          socket.emit('transcript_text', { text, trigger_ai: false });
+          silenceTimer = setTimeout(() => {
+            socket.emit('trigger_ai');
+          }, SILENCE_MS);
+        } else {
+          const interim = result[0].transcript;
+          setStatus('listening', '듣는 중: ' + interim.slice(0, 60));
+        }
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === 'no-speech') return;
+      if (event.error === 'aborted') return;
+      setStatus('error', '음성 인식 오류: ' + event.error);
+    };
+
+    recognition.onend = () => {
+      // auto-restart if still in listening state
+      if (isListening) {
+        try { recognition.start(); } catch(e) {}
+      }
+    };
+
+    recognition.start();
   }
+
+  function stopSpeechRecognition() {
+    clearTimeout(silenceTimer);
+    if (recognition) {
+      recognition.onend = null; // prevent auto-restart
+      recognition.stop();
+      recognition = null;
+    }
+    document.getElementById('vol-bar').style.display = 'none';
+  }
+
+  // ── Control functions ──────────────────────────────────
 
   function toggleListening() {
     if (isListening) {
+      isListening = false;
+      updateBtn();
+      stopSpeechRecognition();
       socket.emit('stop_listening');
     } else {
+      isListening = true;
+      updateBtn();
       const role = document.getElementById('ctx-role').value;
       const company = document.getElementById('ctx-company').value;
       const language = document.getElementById('ctx-lang').value;
-      const deviceVal = document.getElementById('ctx-device').value;
-      if (deviceVal !== '') socket.emit('set_device', { index: parseInt(deviceVal) });
-      else socket.emit('set_device', { index: null });
       socket.emit('start_listening', { role, company, language });
+      startSpeechRecognition();
     }
   }
 
