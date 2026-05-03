@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎙 인터뷰 도우미</title>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #22263a;
+    --border: #2e3348;
+    --accent: #5b8af5;
+    --accent2: #7c5bf5;
+    --green: #3ecf8e;
+    --red: #f55b5b;
+    --yellow: #f5c842;
+    --text: #e8eaf6;
+    --text-muted: #7a80a0;
+    --radius: 12px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    gap: 16px;
+  }
+
+  .logo { font-size: 18px; font-weight: 700; letter-spacing: -.3px; }
+  .logo span { color: var(--accent); }
+
+  .context-fields {
+    display: flex;
+    gap: 10px;
+    flex: 1;
+    max-width: 520px;
+  }
+
+  .context-fields input, .context-fields select {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 7px 12px;
+    font-size: 13px;
+    outline: none;
+  }
+
+  .context-fields input::placeholder { color: var(--text-muted); }
+  .context-fields input:focus, .context-fields select:focus {
+    border-color: var(--accent);
+  }
+
+  .header-actions { display: flex; gap: 10px; align-items: center; }
+
+  .btn {
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 18px;
+    transition: all .15s;
+    white-space: nowrap;
+  }
+
+  .btn-start {
+    background: var(--green);
+    color: #0f1117;
+  }
+  .btn-start:hover { filter: brightness(1.1); }
+  .btn-start.active {
+    background: var(--red);
+    color: #fff;
+    animation: pulse 1.5s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(245,91,91,.4); }
+    50% { box-shadow: 0 0 0 6px rgba(245,91,91,0); }
+  }
+
+  .btn-clear {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+  .btn-clear:hover { border-color: var(--text-muted); color: var(--text); }
+
+  /* ── Status bar ── */
+  #status-bar {
+    font-size: 12px;
+    padding: 6px 24px;
+    background: var(--surface2);
+    border-bottom: 1px solid var(--border);
+    color: var(--text-muted);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+  }
+
+  #status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    flex-shrink: 0;
+  }
+  #status-dot.listening { background: var(--red); animation: blink .8s infinite; }
+  #status-dot.ready { background: var(--green); }
+  #status-dot.error { background: var(--yellow); }
+
+  @keyframes blink { 50% { opacity: .3; } }
+
+  /* ── Main layout ── */
+  .main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-right: 1px solid var(--border);
+  }
+  .panel:last-child { border-right: none; }
+
+  .panel-header {
+    padding: 14px 20px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .8px;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .badge {
+    background: var(--accent);
+    color: #fff;
+    border-radius: 20px;
+    font-size: 10px;
+    padding: 1px 8px;
+    font-weight: 700;
+    display: none;
+  }
+  .badge.show { display: inline-block; }
+
+  /* ── Transcript panel ── */
+  #transcript-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 20px;
+    scroll-behavior: smooth;
+  }
+
+  .transcript-line {
+    font-size: 15px;
+    line-height: 1.7;
+    margin-bottom: 6px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border-left: 3px solid transparent;
+    animation: fadeIn .3s ease;
+  }
+
+  .transcript-line.new {
+    border-left-color: var(--accent);
+    background: rgba(91,138,245,.06);
+  }
+
+  .transcript-line.manual {
+    border-left-color: var(--accent2);
+    background: rgba(124,91,245,.06);
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } }
+
+  /* ── Manual input ── */
+  .manual-input-bar {
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .manual-input-bar input {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 9px 14px;
+    font-size: 14px;
+    outline: none;
+  }
+
+  .manual-input-bar input:focus { border-color: var(--accent); }
+  .manual-input-bar input::placeholder { color: var(--text-muted); }
+
+  .btn-send {
+    background: var(--accent2);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-send:hover { filter: brightness(1.15); }
+
+  /* ── AI Response panel ── */
+  #responses-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 20px;
+    scroll-behavior: smooth;
+  }
+
+  .response-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 16px;
+    overflow: hidden;
+    animation: slideIn .3s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateY(8px); }
+  }
+
+  .response-question {
+    padding: 10px 16px;
+    background: var(--surface2);
+    font-size: 12px;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .response-question strong {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .response-time {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .response-body {
+    padding: 16px;
+    font-size: 14px;
+    line-height: 1.75;
+  }
+
+  .response-body h1, .response-body h2, .response-body h3 {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 10px 0 6px;
+    color: var(--accent);
+  }
+
+  .response-body p { margin-bottom: 8px; }
+  .response-body ul { padding-left: 18px; margin-bottom: 8px; }
+  .response-body li { margin-bottom: 4px; }
+
+  .response-body strong { color: var(--accent); }
+
+  /* Thinking state */
+  .thinking-card {
+    background: var(--surface);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-muted);
+    font-size: 13px;
+    animation: fadeIn .3s;
+  }
+
+  .thinking-dots span {
+    display: inline-block;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin: 0 2px;
+    animation: bounce .8s infinite;
+  }
+  .thinking-dots span:nth-child(2) { animation-delay: .15s; }
+  .thinking-dots span:nth-child(3) { animation-delay: .3s; }
+
+  @keyframes bounce {
+    0%, 80%, 100% { transform: translateY(0); }
+    40% { transform: translateY(-5px); }
+  }
+
+  /* Empty state */
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--text-muted);
+    text-align: center;
+    gap: 12px;
+  }
+
+  .empty-state .icon { font-size: 40px; }
+  .empty-state h3 { font-size: 15px; font-weight: 600; }
+  .empty-state p { font-size: 13px; line-height: 1.6; max-width: 240px; }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+  /* Copy button */
+  .btn-copy {
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 11px;
+    padding: 3px 10px;
+    transition: all .15s;
+  }
+  .btn-copy:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+
+<!-- ── Header ── -->
+<header>
+  <div class="logo">🎙 인터뷰 <span>도우미</span></div>
+
+  <div class="context-fields">
+    <input id="ctx-role" placeholder="포지션 (예: 백엔드 개발자)" />
+    <input id="ctx-company" placeholder="회사명 (선택)" />
+    <select id="ctx-lang">
+      <option value="ko">🇰🇷 한국어</option>
+      <option value="en">🇺🇸 영어</option>
+    </select>
+    <select id="ctx-device" title="오디오 입력 디바이스" style="min-width:180px;">
+      <option value="">🎤 기본 마이크</option>
+    </select>
+    <button class="btn-clear" style="padding:7px 10px;font-size:12px;" onclick="loadDevices()" title="디바이스 목록 새로고침">↺</button>
+  </div>
+
+  <div class="header-actions">
+    <button class="btn btn-clear" onclick="clearSession()">🗑 초기화</button>
+    <button class="btn btn-start" id="btn-start" onclick="toggleListening()">
+      ▶ 청취 시작
+    </button>
+  </div>
+</header>
+
+<!-- ── Status ── -->
+<div id="status-bar">
+  <div id="status-dot"></div>
+  <span id="status-text">서버 연결 중...</span>
+</div>
+
+<!-- ── Main ── -->
+<div class="main">
+
+  <!-- Left: Transcript -->
+  <div class="panel">
+    <div class="panel-header">
+      📝 실시간 텍스트
+      <span class="badge" id="transcript-badge">0</span>
+    </div>
+
+    <div id="transcript-scroll">
+      <div class="empty-state" id="transcript-empty">
+        <div class="icon">🎤</div>
+        <h3>통화 내용이 여기에 표시됩니다</h3>
+        <p>청취 시작 버튼을 누른 후<br>모바일을 스피커폰으로 설정하거나<br>PC 마이크 근처에 두세요</p>
+      </div>
+    </div>
+
+    <div class="manual-input-bar">
+      <input id="manual-input" placeholder="직접 질문을 입력하거나 붙여넣기..."
+             onkeydown="if(event.key==='Enter') sendManual()" />
+      <button class="btn-send" onclick="sendManual()">전송 ↵</button>
+    </div>
+  </div>
+
+  <!-- Right: AI Responses -->
+  <div class="panel">
+    <div class="panel-header">
+      🤖 AI 인터뷰 답변 제안
+      <span class="badge" id="response-badge">0</span>
+    </div>
+
+    <div id="responses-scroll">
+      <div class="empty-state" id="response-empty">
+        <div class="icon">💡</div>
+        <h3>AI 답변이 여기에 표시됩니다</h3>
+        <p>인터뷰 질문이 감지되면<br>자동으로 답변 가이드를 생성합니다</p>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  const socket = io();
+  let isListening = false;
+  let transcriptCount = 0;
+  let responseCount = 0;
+
+  // ── Socket events ──────────────────────────────────────
+
+  socket.on('connect', () => {
+    setStatus('ready', '✅ 서버 연결됨. 청취 시작 버튼을 눌러주세요.');
+    loadDevices();
+  });
+  socket.on('disconnect', () => setStatus('error', '⚠ 서버 연결 끊김'));
+
+  socket.on('status', ({ type, message }) => {
+    setStatus(type, message);
+    if (type === 'listening') {
+      isListening = true;
+      updateBtn();
+    } else if (type === 'stopped') {
+      isListening = false;
+      updateBtn();
+    }
+  });
+
+  socket.on('transcript_chunk', ({ text, full }) => {
+    hideEmpty('transcript-empty');
+    appendTranscript(text);
+    transcriptCount++;
+    updateBadge('transcript-badge', transcriptCount);
+  });
+
+  socket.on('ai_thinking', ({ question }) => {
+    hideEmpty('response-empty');
+    showThinking(question);
+  });
+
+  socket.on('ai_response', ({ question, answer, timestamp }) => {
+    removeThinking();
+    hideEmpty('response-empty');
+    appendResponse(question, answer, timestamp);
+    responseCount++;
+    updateBadge('response-badge', responseCount);
+  });
+
+  socket.on('session_cleared', () => {
+    document.getElementById('transcript-scroll').innerHTML =
+      '<div class="empty-state" id="transcript-empty">' +
+      '<div class="icon">🎤</div><h3>통화 내용이 여기에 표시됩니다</h3>' +
+      '<p>청취 시작 버튼을 누른 후<br>모바일을 스피커폰으로 설정하거나<br>PC 마이크 근처에 두세요</p></div>';
+    document.getElementById('responses-scroll').innerHTML =
+      '<div class="empty-state" id="response-empty">' +
+      '<div class="icon">💡</div><h3>AI 답변이 여기에 표시됩니다</h3>' +
+      '<p>인터뷰 질문이 감지되면<br>자동으로 답변 가이드를 생성합니다</p></div>';
+    transcriptCount = 0;
+    responseCount = 0;
+    updateBadge('transcript-badge', 0);
+    updateBadge('response-badge', 0);
+    setStatus('ready', '✅ 세션 초기화 완료');
+  });
+
+  // ── UI functions ───────────────────────────────────────
+
+  function setStatus(type, message) {
+    document.getElementById('status-text').textContent = message;
+    const dot = document.getElementById('status-dot');
+    dot.className = '';
+    dot.classList.add(type);
+  }
+
+  function updateBtn() {
+    const btn = document.getElementById('btn-start');
+    if (isListening) {
+      btn.textContent = '⏹ 청취 중지';
+      btn.classList.add('active');
+    } else {
+      btn.textContent = '▶ 청취 시작';
+      btn.classList.remove('active');
+    }
+  }
+
+  function hideEmpty(id) {
+    const el = document.getElementById(id);
+    if (el) el.remove();
+  }
+
+  function updateBadge(id, count) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = count;
+    el.classList.toggle('show', count > 0);
+  }
+
+  function appendTranscript(text) {
+    const scroll = document.getElementById('transcript-scroll');
+    const isManual = text.startsWith('[수동]');
+    const div = document.createElement('div');
+    div.className = 'transcript-line ' + (isManual ? 'manual' : 'new');
+    div.textContent = text;
+    scroll.appendChild(div);
+    scroll.scrollTop = scroll.scrollHeight;
+
+    // 'new' 클래스 제거 (강조 해제)
+    setTimeout(() => div.classList.remove('new'), 3000);
+  }
+
+  function showThinking(question) {
+    const scroll = document.getElementById('responses-scroll');
+    const div = document.createElement('div');
+    div.className = 'thinking-card';
+    div.id = 'thinking-indicator';
+    div.innerHTML = `
+      <div class="thinking-dots">
+        <span></span><span></span><span></span>
+      </div>
+      <span>AI 답변 생성 중... <em style="color:var(--text-muted);font-size:12px;">"${question.slice(0,40)}${question.length>40?'…':''}"</em></span>
+    `;
+    scroll.appendChild(div);
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  function removeThinking() {
+    const el = document.getElementById('thinking-indicator');
+    if (el) el.remove();
+  }
+
+  function appendResponse(question, answer, timestamp) {
+    const scroll = document.getElementById('responses-scroll');
+    const card = document.createElement('div');
+    card.className = 'response-card';
+
+    const shortQ = question.length > 60 ? question.slice(0, 60) + '…' : question;
+
+    card.innerHTML = `
+      <div class="response-question">
+        <strong>❓ ${escapeHtml(shortQ)}</strong>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="response-time">${timestamp}</span>
+          <button class="btn-copy" onclick="copyAnswer(this)">복사</button>
+        </div>
+      </div>
+      <div class="response-body">${marked.parse(answer)}</div>
+    `;
+
+    // 복사 버튼에 원본 텍스트 저장
+    card.querySelector('.btn-copy').dataset.text = answer;
+
+    scroll.appendChild(card);
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  function copyAnswer(btn) {
+    navigator.clipboard.writeText(btn.dataset.text).then(() => {
+      const orig = btn.textContent;
+      btn.textContent = '✓ 복사됨';
+      setTimeout(() => btn.textContent = orig, 1500);
+    });
+  }
+
+  function escapeHtml(str) {
+    return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  // ── Control functions ──────────────────────────────────
+
+  async function loadDevices() {
+    try {
+      const res = await fetch('/api/devices');
+      const devices = await res.json();
+      const sel = document.getElementById('ctx-device');
+      sel.innerHTML = '<option value="">🎤 기본 마이크</option>';
+      devices.forEach(d => {
+        const opt = document.createElement('option');
+        opt.value = d.index;
+        opt.textContent = (d.is_voicemeeter ? '🎛 ' : '🎙 ') + d.name;
+        if (d.is_voicemeeter) opt.style.color = '#3ecf8e';
+        sel.appendChild(opt);
+      });
+    } catch(e) { console.warn('디바이스 로드 실패', e); }
+  }
+
+  function toggleListening() {
+    if (isListening) {
+      socket.emit('stop_listening');
+    } else {
+      const role = document.getElementById('ctx-role').value;
+      const company = document.getElementById('ctx-company').value;
+      const language = document.getElementById('ctx-lang').value;
+      const deviceVal = document.getElementById('ctx-device').value;
+      if (deviceVal !== '') socket.emit('set_device', { index: parseInt(deviceVal) });
+      else socket.emit('set_device', { index: null });
+      socket.emit('start_listening', { role, company, language });
+    }
+  }
+
+  function sendManual() {
+    const input = document.getElementById('manual-input');
+    const text = input.value.trim();
+    if (!text) return;
+    socket.emit('manual_query', { text });
+    input.value = '';
+  }
+
+  function clearSession() {
+    if (!confirm('모든 대화 기록을 초기화하시겠습니까?')) return;
+    socket.emit('clear_session');
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# API 키 - 절대 커밋 금지
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+
+# cloudflared 바이너리
+cloudflared.exe
+
+# 로그
+*.log
+tunnel_url.txt
