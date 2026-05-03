@@ -12,3 +12,9 @@ cloudflared.exe
 # 로그
 *.log
 tunnel_url.txt
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+!.env.example
